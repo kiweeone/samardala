@@ -5470,7 +5470,7 @@ function updateOldMan(dt){
     come too close — or it has seen enough — it turns and bounds away into
     the dark.  Same painted boxes as дядо Жельо: a body mesh, four legs and
     a brush, each a child on its own pivot so the gait is just rotations.  */
-const Fox = { g:null, legs:[], tail:null, state:'off', t:0, next:24,
+const Fox = { g:null, legs:[], tail:null, state:'off', t:0, next:10,
               x:0, z:0, yaw:0, vx:0, vz:0, ph:0, watch:0 };
 function buildFox(paintedMat, depthMat){
   const fur=LC('foxFur'), dark=LC('foxDark'), white=LC('foxWhite'), eye=LC('foxEye');
@@ -5519,25 +5519,43 @@ function updateFox(dt){
   Fox.t += dt;
   if(Fox.state === 'off'){
     if(Fox.t < Fox.next || walker.travel) return;
-    /*  On the footpath, ahead of you.  A fox in metre-high hay is a fox
-        nobody sees; on the path it stands clear, the way they do — foxes
-        use paths at night as much as we do by day.                        */
+    /*  A spot 8-13 m ahead and inside the view, where a fox can actually be
+        seen: the footpath first, a samardala stand (knee-high leaves) next,
+        open meadow last.  She does not appear there — she trots in to it
+        from the edge of the frame, so the first thing you see is movement. */
     const fx = -Math.sin(walker.yaw), fz = -Math.cos(walker.yaw);   // forward is -Z rotated by yaw
-    const cand = [];
-    for(let i=2;i<PATH_PTS.length-2;i+=2){
-      const dx = PATH_PTS[i][0]-cx, dz = PATH_PTS[i][1]-cz, d = Math.hypot(dx,dz);
-      if(d < 11 || d > 26) continue;
-      if((dx*fx + dz*fz)/d < 0.55) continue;                        // within ~56° of the view
-      if(foxGround(PATH_PTS[i][0], PATH_PTS[i][1])) cand.push(i);
+    let best = null;
+    for(let k=0;k<36;k++){
+      const a = walker.yaw + (Math.random()-0.5)*0.75;
+      const d = 8 + Math.random()*5;
+      const x = cx - Math.sin(a)*d, z = cz - Math.cos(a)*d;
+      if(!foxGround(x,z)) continue;
+      const score = (pathDistance(x,z) < 2.2 ? 3 : 0) + samardalaAtJS(x,z)*2.5 + Math.random()*0.5;
+      if(!best || score > best.score) best = { x, z, score };
     }
-    if(cand.length){
-      const i = cand[(Math.random()*cand.length)|0];
-      Fox.x = PATH_PTS[i][0]; Fox.z = PATH_PTS[i][1]; Fox.pi = i;
-      Fox.yaw = Math.atan2(cx-Fox.x, cz-Fox.z);
-      Fox.state='watch'; Fox.t=0; Fox.watch=2.5+Math.random()*3; Fox.g.visible=true;
+    if(best){
+      // enter from whichever side of the frame, across the line of sight
+      const side = Math.random() < 0.5 ? -1 : 1;
+      const px = -fz*side, pz = fx*side;                            // perpendicular to the view
+      const sx = best.x + px*10 + fx*3, sz = best.z + pz*10 + fz*3;
+      if(foxGround(sx, sz)){
+        Fox.x = sx; Fox.z = sz; Fox.tx = best.x; Fox.tz = best.z; Fox.pi = undefined;
+        Fox.yaw = Math.atan2(best.x-sx, best.z-sz);
+        Fox.state = 'enter'; Fox.t = 0; Fox.watch = 3 + Math.random()*3; Fox.g.visible = true;
+      }
     }
-    if(Fox.state==='off') Fox.next = Fox.t + 3;
+    if(Fox.state==='off') Fox.next = Fox.t + 2;
     return;
+  }
+  if(Fox.state === 'enter'){
+    const dx = Fox.tx-Fox.x, dz = Fox.tz-Fox.z, dd = Math.hypot(dx,dz);
+    if(dd < 0.25 || Fox.t > 6){ Fox.state = 'watch'; Fox.t = 0; }
+    else {
+      const sp = Math.min(3.2, 0.8 + Fox.t*4);                     // a quick trot
+      Fox.yaw = Math.atan2(dx, dz);
+      Fox.x += dx/dd*Math.min(sp*dt, dd); Fox.z += dz/dd*Math.min(sp*dt, dd);
+      Fox.ph += dt*sp*0.55;
+    }
   }
   const dist = Math.hypot(Fox.x-cx, Fox.z-cz);
   if(Fox.state === 'watch'){
@@ -5545,7 +5563,7 @@ function updateFox(dt){
     let want = Math.atan2(cx-Fox.x, cz-Fox.z), dy = want-Fox.yaw;
     while(dy> Math.PI) dy-=TAU; while(dy<-Math.PI) dy+=TAU;
     Fox.yaw += dy*clamp(dt*3,0,1);
-    if(Fox.t > Fox.watch || dist < 11){
+    if(Fox.t > Fox.watch || dist < 6){
       // down the path, whichever way leads away from you, then off into the hay
       let best=null;
       if(Fox.pi !== undefined){
@@ -5570,16 +5588,16 @@ function updateFox(dt){
     const sp = Math.min(9.5, 3 + Fox.t*14);
     Fox.x += Math.sin(Fox.yaw)*sp*dt; Fox.z += Math.cos(Fox.yaw)*sp*dt;
     Fox.ph += dt*sp*0.42;
-    if(dist > 70 || Fox.t > 8 || !foxGround(Fox.x,Fox.z)){
-      Fox.state='off'; Fox.g.visible=false; Fox.t=0; Fox.next = 35 + Math.random()*45;
+    if(dist > 45 || Fox.t > 7 || !foxGround(Fox.x,Fox.z)){
+      Fox.state='off'; Fox.g.visible=false; Fox.t=0; Fox.next = 25 + Math.random()*25;
     }
   }
   // pose
-  const run = Fox.state==='flee' ? 1 : 0;
+  const run = Fox.state==='flee' ? 1 : Fox.state==='enter' ? 0.55 : 0;
   const s = Math.sin(Fox.ph*TAU);
   Fox.legs[0].rotation.x = Fox.legs[1].rotation.x =  s*0.85*run;
   Fox.legs[2].rotation.x = Fox.legs[3].rotation.x = -s*0.85*run;
-  Fox.tail.rotation.x = run ? -0.35 + s*0.08 : 0.35 + Math.sin(tAcc*1.7)*0.06;
+  Fox.tail.rotation.x = run ? -0.35*run + s*0.08 : 0.35 + Math.sin(tAcc*1.7)*0.06;
   Fox.tail.rotation.y = run ? 0 : Math.sin(tAcc*0.9)*0.25;
   const ahead = sampleHeight(Fox.x+Math.sin(Fox.yaw)*0.5, Fox.z+Math.cos(Fox.yaw)*0.5);
   const behind = sampleHeight(Fox.x-Math.sin(Fox.yaw)*0.5, Fox.z-Math.cos(Fox.yaw)*0.5);
