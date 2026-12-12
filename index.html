@@ -1236,7 +1236,7 @@ const P = {
       stand of samardala looks like — the leaves in March are a strong,
       saturated green, deeper and bluer than hay but emphatically alive.
       Saturation is what separates it from the meadow, not darkness.        */
-  samBase:'#1C4527', samMid:'#2C6B33', samUpper:'#3E8B3D', samTip:'#59A54D',
+  samBase:'#173D22', samMid:'#25602D', samUpper:'#337A37', samTip:'#4A9045',
   samBloom:'#A8C489', samBell:'#DCCFA6', samStripe:'#8E5A62', samMouth:'#F2ECDC',
   // дядо Жельо
   omCoat:'#39414E', omCoatLit:'#525C6B', omVest:'#6E4C3A', omShirt:'#D9CEB7',
@@ -2175,6 +2175,73 @@ function clearStands(){
     if(worst < 0.05) break;
   }
   }
+}
+
+/*  ARRIVAL STAGING.  Gliding to a stop used to land you 0.52 r inside the
+    stand, facing its centre at eye level — inside 1.6 m leaves, so the
+    "look" in his line was a wall of grass, and he was wherever the golden
+    angle had put him, often behind you.  Each stop now gets a staged view,
+    chosen once at boot: stand just outside the ragged edge, on the higher
+    side, with clear sight over the leaves to the totem, and дядо Жельо
+    between you and it, a little to one side — so the first frame is the
+    stand, the post and the man, in that order.                            */
+const TREE_XZ = [];          // x, z, scale per tree — filled when the trees are scattered
+function standClearance(x, z){
+  const rf = riverField(x,z);
+  const tr = TRACK ? TRACK.field(x,z) : { d:1e9 };
+  const dx = x-BRIDGE.x, dz = z-BRIDGE.z;
+  const al = dx*BR.ax[0] + dz*BR.ax[1];
+  const sd = dx*BR.pp[0] + dz*BR.pp[1];
+  const brD = Math.abs(al) < BR_L + 34 ? Math.abs(sd) : Math.hypot(dx, dz);
+  return Math.min(rf.d - 18, tr.d - 14, brD - 30);
+}
+function stageStops(){
+  SAMARDALA.forEach((st, idx)=>{
+    const hC = sampleHeight(st.x, st.z);
+    let best = null;
+    for(let k=0;k<24;k++){
+      const a = k/24*TAU, ux = Math.cos(a), uz = Math.sin(a);
+      const R = st.r*1.08;
+      const lx = st.x + ux*R, lz = st.z + uz*R;
+      if(standClearance(lx, lz) < 0) continue;
+      let inOther = false;
+      for(const o of SAMARDALA) if(o!==st && Math.hypot(lx-o.x, lz-o.z) < o.r*1.1) inOther = true;
+      if(inOther) continue;
+      // not inside a trunk, and no trunk across the sight line to the post
+      let trunk = 0;
+      for(let t=0;t<TREE_XZ.length;t+=3){
+        const tx=TREE_XZ[t], tz=TREE_XZ[t+1], tr=2.2+TREE_XZ[t+2]*2.6;
+        const vx=st.x-lx, vz=st.z-lz, vl2=vx*vx+vz*vz;
+        const u=clamp(((tx-lx)*vx+(tz-lz)*vz)/vl2, 0, 1);
+        const d=Math.hypot(tx-(lx+vx*u), tz-(lz+vz*u));
+        if(d < tr) trunk += (tr-d)*(u < 0.25 ? 3 : 1);
+      }
+      const hL = sampleHeight(lx, lz);
+      const eye = hL + CFG.eyeHeight, tgt = hC + 1.0;
+      // sight line over the leaves to the totem: any terrain above it hides the stand
+      let block = 0;
+      for(let j=1;j<12;j++){
+        const u=j/12, y = eye + (tgt-eye)*u;
+        block = Math.max(block, sampleHeight(lx+(st.x-lx)*u, lz+(st.z-lz)*u) + 1.1 - y);
+      }
+      const score = Math.min(hL-hC, 5)*0.6 - Math.max(block,0)*2.0 - trunk*1.5
+                  + Math.min(standClearance(lx,lz), 40)*0.02;
+      if(!best || score > best.score) best = { score, ux, uz, lx, lz, hL };
+    }
+    if(!best){ const a=idx*2.399963; best={ux:Math.cos(a),uz:Math.sin(a)}; best.lx=st.x+best.ux*st.r*1.08; best.lz=st.z+best.uz*st.r*1.08; best.hL=sampleHeight(best.lx,best.lz); }
+    // the man: 45% of the way in from the edge, 2.8 m off the sight line
+    const side = (idx%2 ? 1 : -1);
+    const mx = st.x + best.ux*st.r*0.45 - best.uz*2.8*side;
+    const mz = st.z + best.uz*st.r*0.45 + best.ux*2.8*side;
+    // look at a point between him and the post, about chest height
+    const fx = (mx + st.x)*0.5, fz = (mz + st.z)*0.5;
+    const fy = sampleHeight(fx, fz) + 1.05;
+    const dh = Math.hypot(fx-best.lx, fz-best.lz);
+    // aim a little LOW so he and the post sit in the upper-middle of the
+    // frame, clear of the story card that opens over the lower half
+    const pitch = clamp(Math.atan2(fy - (best.hL + CFG.eyeHeight), dh) - 0.12, -0.45, 0.05);
+    st.view = { lx:best.lx, lz:best.lz, mx, mz, fx, fz, pitch };
+  });
 }
 
 /*  A CPU mirror of samardalaAt(), exact to the shader — same hash, same
@@ -3257,9 +3324,14 @@ void main(){
       enough away to walk toward.                                           */
   float stalk = sam * step(0.920, rH);
   vSamF = sam; vStalkF = stalk;
-  hgt *= mix(1.0, 1.20, sam);          // just clears the hay, no more
-  hgt *= mix(1.0, 1.55, stalk);        // the scape stands over the leaves
-  hgt = min(hgt, mix(1.10, 1.62, sam));   // and nothing clears the totems
+  /*  The leaves are knee-high, as on the real plant.  They used to be
+      pushed to 1.3-1.6 m to "clear the hay", which buried the flower heads
+      (1.2-1.5 m) inside them, and a stand read as tall grass in shadow.
+      Now a stand is a low, dark, still clump in the gold hay, with the
+      cream bells standing clear over it — readable from across the field. */
+  hgt = mix(hgt, 0.50 + rS*0.28, sam);
+  hgt *= mix(1.0, 1.85, stalk);        // the scape stands over the leaves
+  hgt = min(hgt, 1.10);
   wid *= mix(1.0, 1.95, sam);          // a leaf, but not a banner
   wid *= mix(1.0, 0.34, stalk);        // the scape is a thin round stem
 
@@ -5030,7 +5102,7 @@ function buildUmbels(){
       const x = st.x + Math.cos(a)*rr, z = st.z + Math.sin(a)*rr;
       const y0 = sampleHeight(x, z) - 0.04;
       const H  = 1.16 + R()*0.34;                 // head height above ground
-      const S  = 0.80 + R()*0.34;                 // overall size of the head
+      const S  = (0.80 + R()*0.34)*1.45;          // a touch larger than life, so a head reads at 15 m
       const v0 = M.n;
 
       pseg(M, x, y0, z, x, y0+H, z, 0.011*S, stem);
@@ -5072,6 +5144,7 @@ function buildUmbels(){
     like fenceposts.                                                        */
 const UMBEL_VS = ()=> /* glsl */`
 ${GL_UNI}
+uniform vec2 uMeanWind;   // GL_WIND reads it; without this the umbels never compiled
 ${GL_HASH}${GL_NOISE}${GL_TERRAIN}${GL_WIND}
 in vec3 nrm; in vec3 vcol; in float vmat; in vec4 aBase;
 out vec3 vW; out vec3 vN; out vec3 vC; out float vM; out float vDist;
@@ -5184,6 +5257,7 @@ function sendOldManTo(i){
 function manSpot(i){
   if(i < 0) return [GREET.x, GREET.z];
   const t = SAMARDALA[i], a = i*2.399963;      // golden angle, so no two match
+  if(t.view) return [t.view.mx, t.view.mz];
   return [t.x + Math.cos(a)*5.2, t.z + Math.sin(a)*5.2];  // the totem owns the centre
 }
 
@@ -6078,8 +6152,8 @@ class Walker {
     this.windLean=new THREE.Vector2();
     this.idle=0;
   }
-  goTo(x, z, faceX, faceZ){
-    this.fly = false; this.cinematic = false;
+  goTo(x, z, faceX, faceZ, pitch){
+    this.fly = false; this.cinematic = false; this.arrived = -1;
     const x0 = this.pos.x, z0 = this.pos.z;
     const d = Math.hypot(x-x0, z-z0);
     /*  A straight glide at head height runs into things — most obviously the
@@ -6102,6 +6176,7 @@ class Walker {
       x0, z0, x1:x, z1:z,
       cruise: Math.max(hi + 16.0, here + 8.0, there + 8.0),
       yaw: Math.atan2(-(faceX-x), -(faceZ-z)),
+      pitch: pitch === undefined ? -0.05 : pitch, stop: -1,
     };
   }
   look(dx,dy){
@@ -6139,9 +6214,11 @@ class Walker {
         this.vel.set(0,0,0);
         let dy = tv.yaw - this.yaw;
         while(dy> Math.PI) dy-=TAU; while(dy<-Math.PI) dy+=TAU;
-        this.yaw   += dy*clamp(dt*2.6,0,1);
-        this.pitch += (-0.05 - this.pitch)*clamp(dt*1.8,0,1);
-        if(tv.t>=1) this.travel = null;
+        const lock = tv.t > 0.7 ? Math.pow((tv.t-0.7)/0.3, 2) : 0;
+        this.yaw   += dy*Math.max(clamp(dt*2.6,0,1), lock);
+        // the last third of the glide settles the head onto the staged view
+        this.pitch += (tv.pitch - this.pitch)*Math.max(clamp(dt*(tv.t > 0.66 ? 4.0 : 1.8),0,1), lock);
+        if(tv.t>=1){ this.arrived = tv.stop; this.travel = null; }
       }
     }
 
@@ -6985,6 +7062,8 @@ async function boot(){
   /*── trees ──*/
   setStat('planting the woods', 0.74); await idle();
   const groups = scatterTrees();
+  for(const k in groups) for(const o of groups[k]) TREE_XZ.push(o.x, o.z, o.scale);
+  stageStops();               // needs the trunks, so a stop never lands you in one
   const heightOf = { broadleaf:11.5, pine:14.5, poplar:15.0, willow:9.5 };
   const flexOf   = { broadleaf:1.0, pine:0.52, poplar:0.80, willow:1.75 };
   for(const key in groups){
@@ -7815,10 +7894,9 @@ function travelToField(i){
   // he is waiting when you land, rather than popping in beside you
   if(OldMan.target !== i) placeOldManAt(i);
   scrollDockTo(i);
-  const dx = walker.pos.x-st.x, dz = walker.pos.z-st.z;
-  const L = Math.hypot(dx,dz) || 1;
-  const r = st.r*0.52;
-  walker.goTo(st.x + dx/L*r, st.z + dz/L*r, st.x, st.z);
+  const v = st.view;
+  walker.goTo(v.lx, v.lz, v.fx, v.fz, v.pitch);
+  walker.travel.stop = i;
   closeIndex();
 }
 function travelToMan(){
@@ -7996,10 +8074,8 @@ $('#talkX').addEventListener('click', e=>{ e.stopPropagation(); dismiss(); });
     and he is put there to meet you: he has walked this valley his whole life,
     so him being at whichever one you chose costs nothing in fiction.        */
 function placeOldManAt(i){
-  const t = SAMARDALA[i], a = i*2.399963;
   OldMan.target = i; OldMan.walk = 1;
-  OldMan.x = t.x + Math.cos(a)*5.2;
-  OldMan.z = t.z + Math.sin(a)*5.2;
+  [OldMan.x, OldMan.z] = manSpot(i);
 }
 
 let samDoneShown = false, samHelloShown = false;
@@ -8027,6 +8103,14 @@ function updateSamardala(dt){
     const st = SAMARDALA[i];
     if(Math.hypot(px-st.x, pz-st.z) < st.r*0.80){ now = i; break; }
   }
+  /*  A glide lands you at the stand's edge, deliberately outside the 0.80 r
+      walking trigger so you can see over it — so the arrival itself counts,
+      for as long as you stay near.                                        */
+  const ar = walker.arrived;
+  if(now < 0 && ar >= 0){
+    const st = SAMARDALA[ar];
+    if(Math.hypot(px-st.x, pz-st.z) < st.r*1.45) now = ar; else walker.arrived = -1;
+  }
   /*  THE BUG.  This line used to read `if(now < 0) hush();` — so on every
       single frame that you were not standing in a field, the panel was closed
       again.  His greeting appeared and was wiped 16 ms later, which looked
@@ -8046,7 +8130,7 @@ function updateSamardala(dt){
   const done = State.samCount === SAMARDALA.length;
   samHelloShown = true;                       // arriving cold counts as met
   say(SAMARDALA[now].say, done ? ''
-      : FIELD_LABEL(now)+' · '+State.samCount+' of '+SAMARDALA.length
+      : FIELD_LABEL(now)+' · '+(now+1)+' of '+SAMARDALA.length
         +(IS_TOUCH ? '' : ' — esc to close'));
   if(done && !samDoneShown){
     samDoneShown = true;
