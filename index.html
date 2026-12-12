@@ -1379,6 +1379,8 @@ const P = {
   boiler:'#2B333C', boilerLit:'#4E5763', boilerRim:'#8794A0', livery:'#94403A',
   brass:'#CBA44E', carBody:'#3C6152', carBand:'#EADEC2', carWin:'#FFDE9E',
   smokeNew:'#F4EDE3', smokeOld:'#B5ACB6',
+  // the fox
+  foxFur:'#C4662C', foxDark:'#33261F', foxWhite:'#EEE5D6', foxEye:'#E4EE9C',
   // light
   sun:'#FFD79C', ambSky:'#9EC6E6', ambGround:'#AA9C64', shadowTint:'#5C6E9E',
 };
@@ -1391,7 +1393,7 @@ const P = {
     which are the point of a village at night.                              */
 const NIGHT = new URLSearchParams(location.search).get('night') === '1';
 if(NIGHT){
-  const KEEP   = new Set(['windowGlow','carWin','brass','sunDisc']);
+  const KEEP   = new Set(['windowGlow','carWin','brass','sunDisc','foxEye']);
   const BRIGHT = new Set(['samUmBell','samUmMouth','samUmStripe','samBell','samMouth','samStripe',
     'samBloom','wFoam','wallA','wallB','smokeNew','omShirt','omHair','pathLit','sA','sB','sC']);
   const SET = {"skyZenith": "#060C1D", "skyUpper": "#0B172F", "skyMid": "#142443", "skyHorizon": "#223556", "skyHorizonSun": "#3B527A", "sunGlow": "#7A8FB6", "sunDisc": "#F4F0E2", "skyAnti": "#101A31", "haze": "#18253D", "mist": "#23334D", "cloudTop": "#54627E", "cloudBody": "#38445E", "cloudTerm": "#2A344D", "cloudUnder": "#1A2235", "cloudCore": "#151C2D", "cloudRim": "#C2CDE3", "cirrus": "#3C4964", "sun": "#8797B8", "ambSky": "#3A5487", "ambGround": "#2C2B26", "shadowTint": "#1A2446", "gTrans": "#33493F", "cTrans": "#4C685C", "samTrans": "#3B684C", "gSheen": "#56687C", "samSheen": "#7C9F9E", "wSpark": "#E4ECF9"};
@@ -1405,6 +1407,7 @@ if(NIGHT){
     // the meadow is most of the frame and faces the moon: it goes darkest,
     // or backlit hay reads as frost
     const m = BRIGHT.has(k) ? 0.66
+            : /^fox/.test(k) ? 0.85                      // a fox keeps its colour in the moon
             : /^(om|totem)/.test(k) ? 0.62               // he and the posts stay findable
             : /^(g[A-Z]|t[A-Z]|bounce)/.test(k) ? 0.35 : 0.46;
     P[k] = out([ (r*0.40 + l*0.80*0.60)*m, (g*0.40 + l*0.93*0.60)*m, (b*0.40 + l*1.24*0.60)*m ]);
@@ -5460,6 +5463,132 @@ function updateOldMan(dt){
   OldMan.obj.position.y += Math.sin(tAcc*1.1)*0.012;
 }
 
+
+/*──────────────────────────── THE FOX ──────────────────────────────────────
+    At night a fox crosses the meadow now and then.  It turns up ahead of
+    you, stands and watches with its eyes catching the moon, and when you
+    come too close — or it has seen enough — it turns and bounds away into
+    the dark.  Same painted boxes as дядо Жельо: a body mesh, four legs and
+    a brush, each a child on its own pivot so the gait is just rotations.  */
+const Fox = { g:null, legs:[], tail:null, state:'off', t:0, next:24,
+              x:0, z:0, yaw:0, vx:0, vz:0, ph:0, watch:0 };
+function buildFox(paintedMat, depthMat){
+  const fur=LC('foxFur'), dark=LC('foxDark'), white=LC('foxWhite'), eye=LC('foxEye');
+  const mesh = M=>{ const m=new THREE.Mesh(finishPainted(M), paintedMat);
+    m.userData.depth=depthMat; m.frustumCulled=false; m.renderOrder=2; reflectSet.push(m); return m; };
+  const g = new THREE.Group();
+  let M = PB();
+  pbox(M, 0, 0.36, 0,      0.105, 0.095, 0.27, 0, fur, 0);     // body
+  pbox(M, 0, 0.31, 0.16,   0.080, 0.070, 0.11, 0, white, 0);   // chest
+  pbox(M, 0, 0.44, 0.27,   0.072, 0.080, 0.075, 0, fur, 0);    // neck
+  pbox(M, 0, 0.50, 0.36,   0.085, 0.072, 0.080, 0, fur, 0);    // head
+  pbox(M, 0, 0.465, 0.465, 0.040, 0.036, 0.065, 0, white, 0);  // muzzle
+  pbox(M, 0, 0.48, 0.535,  0.018, 0.016, 0.012, 0, dark, 0);   // nose
+  for(const sx of [-1,1]){
+    pbox(M, sx*0.060, 0.465, 0.395, 0.028, 0.034, 0.050, 0, white, 0);  // cheek
+    pbox(M, sx*0.050, 0.600, 0.340, 0.030, 0.052, 0.016, sx*0.25, fur, 0);  // ear
+    pbox(M, sx*0.050, 0.645, 0.340, 0.022, 0.016, 0.018, sx*0.25, dark, 0); // ear tip
+    pbox(M, sx*0.046, 0.522, 0.441, 0.019, 0.015, 0.006, 0, eye, 2);       // eyeshine
+  }
+  g.add(mesh(M));
+  // legs: pivot at the top, hanging down
+  for(const [lx,lz] of [[-0.065,0.19],[0.065,0.19],[-0.070,-0.19],[0.070,-0.19]]){
+    M = PB();
+    pbox(M, 0, -0.15, 0,  0.030, 0.150, 0.032, 0, dark, 0);
+    pbox(M, 0, -0.31, 0.02, 0.034, 0.018, 0.045, 0, dark, 0);
+    const leg = mesh(M); leg.position.set(lx, 0.33, lz); g.add(leg); Fox.legs.push(leg);
+  }
+  // the brush: long, thick, white-tipped
+  M = PB();
+  pbox(M, 0, 0, -0.17, 0.070, 0.066, 0.17, 0, fur, 0);
+  pbox(M, 0, -0.005, -0.37, 0.056, 0.052, 0.055, 0, white, 0);
+  Fox.tail = mesh(M); Fox.tail.position.set(0, 0.40, -0.25); g.add(Fox.tail);
+  g.scale.setScalar(1.5);
+  g.visible = false;
+  Fox.g = g;
+  return g;
+}
+const foxGround = (x,z)=>{
+  if(riverField(x,z).d < 9) return false;
+  if(Math.hypot(x-BRIDGE.x, z-BRIDGE.z) < BR_L + 20) return false;
+  return Math.abs(x) < 1000 && Math.abs(z) < 1000;
+};
+function updateFox(dt){
+  if(!NIGHT || !Fox.g) return;
+  const cx=camera.position.x, cz=camera.position.z;
+  Fox.t += dt;
+  if(Fox.state === 'off'){
+    if(Fox.t < Fox.next || walker.travel) return;
+    /*  On the footpath, ahead of you.  A fox in metre-high hay is a fox
+        nobody sees; on the path it stands clear, the way they do — foxes
+        use paths at night as much as we do by day.                        */
+    const fx = -Math.sin(walker.yaw), fz = -Math.cos(walker.yaw);   // forward is -Z rotated by yaw
+    const cand = [];
+    for(let i=2;i<PATH_PTS.length-2;i+=2){
+      const dx = PATH_PTS[i][0]-cx, dz = PATH_PTS[i][1]-cz, d = Math.hypot(dx,dz);
+      if(d < 11 || d > 26) continue;
+      if((dx*fx + dz*fz)/d < 0.55) continue;                        // within ~56° of the view
+      if(foxGround(PATH_PTS[i][0], PATH_PTS[i][1])) cand.push(i);
+    }
+    if(cand.length){
+      const i = cand[(Math.random()*cand.length)|0];
+      Fox.x = PATH_PTS[i][0]; Fox.z = PATH_PTS[i][1]; Fox.pi = i;
+      Fox.yaw = Math.atan2(cx-Fox.x, cz-Fox.z);
+      Fox.state='watch'; Fox.t=0; Fox.watch=2.5+Math.random()*3; Fox.g.visible=true;
+    }
+    if(Fox.state==='off') Fox.next = Fox.t + 3;
+    return;
+  }
+  const dist = Math.hypot(Fox.x-cx, Fox.z-cz);
+  if(Fox.state === 'watch'){
+    // turn to keep you in view
+    let want = Math.atan2(cx-Fox.x, cz-Fox.z), dy = want-Fox.yaw;
+    while(dy> Math.PI) dy-=TAU; while(dy<-Math.PI) dy+=TAU;
+    Fox.yaw += dy*clamp(dt*3,0,1);
+    if(Fox.t > Fox.watch || dist < 11){
+      // down the path, whichever way leads away from you, then off into the hay
+      let best=null;
+      if(Fox.pi !== undefined){
+        const a=PATH_PTS[Fox.pi-2], b=PATH_PTS[Fox.pi+2];
+        let tx=b[0]-a[0], tz=b[1]-a[1];
+        if(tx*(Fox.x-cx) + tz*(Fox.z-cz) < 0){ tx=-tx; tz=-tz; }
+        const ang = Math.atan2(tx, tz) + (Math.random()-0.5)*0.5;
+        if(foxGround(Fox.x+Math.sin(ang)*25, Fox.z+Math.cos(ang)*25)) best = ang;
+      }
+      for(let k=0;k<10 && best===null;k++){
+        const a = Math.atan2(Fox.x-cx, Fox.z-cz) + (Math.random()-0.5)*1.3;
+        const ex = Fox.x + Math.sin(a)*30, ez = Fox.z + Math.cos(a)*30;
+        if(foxGround(ex,ez) && foxGround((Fox.x+ex)/2,(Fox.z+ez)/2)){ best=a; break; }
+      }
+      if(best===null) best = Math.atan2(Fox.x-cx, Fox.z-cz);
+      Fox.run = best; Fox.state='flee'; Fox.t=0;
+    }
+  } else if(Fox.state === 'flee'){
+    let dy = Fox.run-Fox.yaw;
+    while(dy> Math.PI) dy-=TAU; while(dy<-Math.PI) dy+=TAU;
+    Fox.yaw += dy*clamp(dt*6,0,1);
+    const sp = Math.min(9.5, 3 + Fox.t*14);
+    Fox.x += Math.sin(Fox.yaw)*sp*dt; Fox.z += Math.cos(Fox.yaw)*sp*dt;
+    Fox.ph += dt*sp*0.42;
+    if(dist > 70 || Fox.t > 8 || !foxGround(Fox.x,Fox.z)){
+      Fox.state='off'; Fox.g.visible=false; Fox.t=0; Fox.next = 35 + Math.random()*45;
+    }
+  }
+  // pose
+  const run = Fox.state==='flee' ? 1 : 0;
+  const s = Math.sin(Fox.ph*TAU);
+  Fox.legs[0].rotation.x = Fox.legs[1].rotation.x =  s*0.85*run;
+  Fox.legs[2].rotation.x = Fox.legs[3].rotation.x = -s*0.85*run;
+  Fox.tail.rotation.x = run ? -0.35 + s*0.08 : 0.35 + Math.sin(tAcc*1.7)*0.06;
+  Fox.tail.rotation.y = run ? 0 : Math.sin(tAcc*0.9)*0.25;
+  const ahead = sampleHeight(Fox.x+Math.sin(Fox.yaw)*0.5, Fox.z+Math.cos(Fox.yaw)*0.5);
+  const behind = sampleHeight(Fox.x-Math.sin(Fox.yaw)*0.5, Fox.z-Math.cos(Fox.yaw)*0.5);
+  Fox.g.position.set(Fox.x, (ahead+behind)/2 - 0.02 + Math.abs(s)*0.10*run, Fox.z);
+  Fox.g.rotation.set(0, 0, 0);
+  Fox.g.rotateY(Fox.yaw);
+  Fox.g.rotateX(-Math.atan2(ahead-behind, 1.0) + s*0.10*run);
+}
+
 const PAINTED_VS = ()=> /* glsl */`
 ${GL_UNI}
 in vec3 nrm; in vec3 vcol; in float vmat;
@@ -7364,6 +7493,7 @@ async function boot(){
   OldMan.obj.userData.depth = vMesh.userData.depth;
   OldMan.obj.frustumCulled = true; OldMan.obj.renderOrder = 2;
   scene.add(OldMan.obj); reflectSet.push(OldMan.obj);
+  if(NIGHT) scene.add(buildFox(paintedMat, OldMan.obj.userData.depth));
   placeGreeting();
   OldMan.x = GREET.x; OldMan.z = GREET.z;
   OldMan.target = -1; OldMan.walk = 1; OldMan.from = null;
@@ -7423,7 +7553,7 @@ async function boot(){
   for(const b of document.querySelectorAll('#qPreset button'))
     b.classList.toggle('on', +b.dataset.q === State.q);
   State.running = true;
-  window.__ready = true; window.__W = walker; window.__H = sampleHeight;
+  window.__ready = true; window.__W = walker; window.__Fox = Fox; window.__H = sampleHeight;
   // pre-roll a few frames so the first visible frame is fully warmed
   for(let i=0;i<3;i++){ frame(performance.now()); }
   requestAnimationFrame(loop);
@@ -8311,6 +8441,7 @@ function placeOldManAt(i){
 let samDoneShown = false, samHelloShown = false;
 function updateSamardala(dt){
   updateOldMan(dt);
+  updateFox(dt);
   const px = camera.position.x, pz = camera.position.z;
 
   /*  Meet him first, on open ground.  He introduces himself, then sets off
